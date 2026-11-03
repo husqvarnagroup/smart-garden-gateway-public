@@ -13,6 +13,8 @@ from tfw.qemu import (
     read_parse_json_skipping_text,
 )
 
+from tfw.network import ping_gateway, get_gateway_ip_address
+
 logger = logging.getLogger(__name__)
 
 ConsoleLoggingReporter.start(".")
@@ -63,3 +65,33 @@ def gateway_system_is_running(shell):
         logger.debug("systemctl --wait is-system-running succeeded")
 
     yield stdout, exit_code
+
+
+@pytest.fixture(scope="session")
+def gateway_network_active(gateway_system_is_running, shell):
+    stdout, _, exit_code = shell.run(
+        "systemctl is-active systemd-networkd", timeout=20
+    )
+
+    if exit_code != 0:
+        logger.error(
+            "systemctl is-active systemd-networkd failed with exit code %d, output: %s",
+            exit_code,
+            stdout,
+        )
+        raise RuntimeError("systemctl is-active systemd-networkd failed")
+    elif len(stdout) == 1 and stdout[0].strip() == "active":
+        return True
+
+    return False
+
+
+@pytest.fixture(scope="session")
+def gateway_reachable_on_network(gateway_network_active, shell):
+    """Check if the gateway is reachable on the network.
+
+    Note: this is not a real IMCP ping, but a TCP connection attempt to port 80.
+    """
+    ip = get_gateway_ip_address(shell, protocol="ipv4")
+    if not ping_gateway(ip):
+        raise RuntimeError(f"Gateway {ip} is not reachable on the network")

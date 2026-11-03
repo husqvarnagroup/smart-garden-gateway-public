@@ -72,24 +72,12 @@ The password is derived from the first eight characters of the ID printed on the
 
 To authenticate with the gateway, run:
 ```
-gateway=GARDENA-123456
-password=1234abcd
+gateway=GARDENA-293924
+password=65f6dc7d
 
 session=$(curl -H 'Content-Type: application/json' -d '{"password": "'"$password"'"}' --insecure https://$gateway/login | jq -r .session)
-```
-
-Register your public key:
-```
-curl -X POST -H "X-session: $session" -H 'Content-Type: application/json' -d '{"key": "'"$(cat ~/.ssh/id_ed25519.pub)"'"}' --insecure https://$gateway/ssh_access_credentials
-```
-
-Enable SSH access:
-```
+curl -X POST -H "X-session: $session" -H 'Content-Type: application/json' -d '{"key": "'"$(cat ~/.ssh/id_rsa.pub)"'"}' --insecure https://$gateway/ssh_access_credentials
 curl -X PUT -H "X-session: $session" -H 'Content-Type: application/json' -d '{"enable": true}' --insecure https://$gateway/ssh_access_enable
-```
-
-Log into the gateway:
-```
 ssh root@$gateway
 ```
 
