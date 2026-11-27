@@ -26,6 +26,14 @@ QMPMonitor._read_parse_json = read_parse_json_skipping_text
 TIMEOUT_SYSTEM_RUNNING = 300.0
 
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--no-power-cycle",
+        action="store_true",
+        help="skip the power cycle of the gateway, which has to be up already",
+    )
+
+
 @pytest.fixture(scope="session")
 def target(target):
     """Handle the qemu test setup.
@@ -37,13 +45,17 @@ def target(target):
 
 
 @pytest.fixture(scope="session")
-def shell(target):
+def shell(target, pytestconfig):
     """Power-cycle the target and log in.
 
     Cycling on setup rather than cleaning up on teardown keeps the starting
     state independent of whatever a previous run left behind.
+
+    The cycle is skipped with --no-power-cycle. The gateway then has to be
+    running and logged in on the console or at the login prompt.
     """
-    target.get_driver("PowerProtocol").cycle()
+    if not pytestconfig.getoption("no_power_cycle"):
+        target.get_driver("PowerProtocol").cycle()
     return target.get_driver("ShellDriver")
 
 
