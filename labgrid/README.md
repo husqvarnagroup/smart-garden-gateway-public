@@ -46,6 +46,20 @@ uv run pytest --lg-env config/gateway.yaml tests/
 Set `LG_NO_POWER_CYCLE=1` to skip the power cycle of the gateway at the start
 of the session. The gateway has to be up already.
 
+### Repeat Tests
+
+The plugin pytest-repeat runs each test several times in one session. To
+run the tests 50 times and stop at the first failure, run:
+
+```
+uv run pytest --lg-env config/gateway.yaml --count 50 -x tests/
+```
+
+Session fixtures, e.g. the power cycle, only run once.
+
+With `-x`, the logs end close to the failure. To get the failure rate
+instead, leave out `-x`.
+
 ### Console Log
 
 Each test run writes the serial console output to the file `console_main` in the directory where the
