@@ -3,7 +3,7 @@
 This directory contains tests for the GARDENA smart Gateway that drive the
 gateway over its serial console with [labgrid](https://labgrid.readthedocs.io/).
 
-Only a serial adapter whose RTS line switches the gateway's power is 
+Only a serial adapter whose DTR line switches the gateway's power is
 required to run the tests on a real gateway.
 
 It's expected that the test run on a Linux machine.
@@ -43,10 +43,25 @@ uv sync --python 3.12
 uv run pytest --lg-env config/gateway.yaml tests/
 ```
 
+Set `LG_NO_POWER_CYCLE=1` to skip the power cycle of the gateway at the start
+of the session. The gateway has to be up already.
+
 ### Console Log
 
 Each test run writes the serial console output to the file `console_main` in the directory where the
 tests are run.
+
+### Test Log
+
+The output shows the steps of labgrid at INFO level. The expect steps of the
+console are logged at DEBUG level, so they are hidden. To keep them in a log
+file, run:
+
+```
+uv run pytest --lg-env config/gateway.yaml --log-file=pytest.log tests/
+```
+
+To show them in the terminal as well, add `-vvvv`.
 
 ## Running against QEMU
 

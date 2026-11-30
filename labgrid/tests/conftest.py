@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import logging
+import os
 
 import pytest
 from labgrid import ConsoleLoggingReporter
@@ -26,6 +27,20 @@ QMPMonitor._read_parse_json = read_parse_json_skipping_text
 TIMEOUT_SYSTEM_RUNNING = 300.0
 
 
+def demote_console_expect_steps(record):
+    """Log the expect steps of the console at DEBUG level instead of INFO.
+
+    This keeps them out of the terminal but not out of the log file.
+    """
+    if record.step.sourceinfo[1] == "consoleexpectmixin.py":
+        record.levelno = logging.DEBUG
+        record.levelname = logging.getLevelName(logging.DEBUG)
+    return True
+
+
+logging.getLogger("StepLogger").addFilter(demote_console_expect_steps)
+
+
 @pytest.fixture(scope="session")
 def target(target):
     """Handle the qemu test setup.
@@ -42,8 +57,13 @@ def shell(target):
 
     Cycling on setup rather than cleaning up on teardown keeps the starting
     state independent of whatever a previous run left behind.
+
+    The cycle is skipped if LG_NO_POWER_CYCLE is set to a value other than 0.
+    The gateway then has to be running and logged in on the console or at the
+    login prompt.
     """
-    target.get_driver("PowerProtocol").cycle()
+    if os.environ.get("LG_NO_POWER_CYCLE", "0") in ("", "0"):
+        target.get_driver("PowerProtocol").cycle()
     return target.get_driver("ShellDriver")
 
 
