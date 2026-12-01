@@ -2,6 +2,8 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+imports:
+  - tfw.strategy
 targets:
   main:
     resources:
@@ -34,3 +36,4 @@ targets:
           # The console carries systemd's boot output as well, which would
           # otherwise interleave with prompt detection.
           post_login_settle_time: 2
+      - GatewayStrategy: {}

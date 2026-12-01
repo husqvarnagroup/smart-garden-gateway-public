@@ -4,6 +4,8 @@
 
 features:
   - qemu
+imports:
+  - tfw.strategy
 # The kernel, device tree, root filesystem and config come from the Yocto
 # build for gardena-sg-qemuarm.
 # Build the image first with:
@@ -32,6 +34,7 @@ targets:
           prompt: '(?:ERROR: \d+ \| )?root@GARDENA-[0-9a-f]{6}:~# '
           login_timeout: 400
           post_login_settle_time: 2
+      - GatewayStrategy: {}
 images:
   # These two filenames could also be read from the *.qemuboot.conf file, but
   # that would be a bit more involved than just hardcoding them here. They are

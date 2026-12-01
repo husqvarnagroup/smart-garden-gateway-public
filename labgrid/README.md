@@ -43,6 +43,15 @@ uv sync --python 3.12
 uv run pytest --lg-env config/gateway.yaml tests/
 ```
 
+### Boot Sequence
+
+The `GatewayStrategy` in `tfw/strategy.py` boots the gateway at the start of
+each test run. It does the following:
+
+1. Power-cycles the gateway.
+2. Waits for the login prompt on the serial console and logs in.
+3. Waits until `systemctl is-system-running --wait` returns.
+
 ### Console Log
 
 Each test run writes the serial console output to the file `console_main` in the directory where the
