@@ -17,6 +17,7 @@ from labgrid.factory import target_factory
 from labgrid.step import step
 from labgrid.strategy import Strategy, StrategyError, never_retry
 from labgrid.util import Timeout
+from pexpect import TIMEOUT
 
 IPV4_ADDRESS = re.compile(r"inet (\d+\.\d+\.\d+\.\d+)/")
 
@@ -134,11 +135,17 @@ class GatewayStrategy(Strategy):
     def _wait_for_address(self):
         """Return the first IPv4 address of the gateway that is reachable from outside.
 
-        Loopback and link-local addresses are ignored.
+        Loopback and link-local addresses are ignored. Kernel messages on the
+        console can break the output of a command, so a command that times out
+        is run again.
         """
         timeout = Timeout(self.ssh.connection_timeout)
         while not timeout.expired:
-            stdout, _, _ = self.shell.run("ip -4 addr show")
+            try:
+                stdout, _, _ = self.shell.run("ip -4 addr show", timeout=10)
+            except TIMEOUT:
+                self.logger.warning("Reading the address timed out, retrying")
+                continue
             for address in IPV4_ADDRESS.findall("\n".join(stdout)):
                 if not address.startswith(("127.", "169.254.")):
                     return address
