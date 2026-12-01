@@ -4,6 +4,13 @@
 
 imports:
   - tfw.strategy
+options:
+  # Upper limits in seconds, counted from power-on. They are about 5 %
+  # above the measured times, so a slower boot is noticed.
+  boot_time_limits:
+    serial_login_prompt: 110
+    ssh: 140
+    system_running: 250
 targets:
   main:
     resources:
@@ -36,8 +43,10 @@ targets:
           # the previous command exited non-zero
           # (see display-error-on-nonzero-status.sh of busybox).
           prompt: '(?:ERROR: \d+ \| )?root@GARDENA-[0-9a-f]{6}:~# '
-          # Covers the whole boot, from power-on to the login prompt.
-          login_timeout: 120
+          # Covers the whole boot, from power-on to the login prompt. It is
+          # longer than the limit for the login prompt, so a slow boot fails
+          # the boot time test instead of timing out.
+          login_timeout: 180
           # The console carries systemd's boot output as well, which would
           # otherwise interleave with prompt detection.
           post_login_settle_time: 2

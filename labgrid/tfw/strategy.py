@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""labgrid strategy that boots the gateway.
+"""labgrid strategy that boots the gateway and measures the boot times.
 
 The environment configuration loads this module through its "imports" list.
 """
@@ -32,7 +32,7 @@ class Status(enum.Enum):
 @target_factory.reg_driver
 @attr.s(eq=False)
 class GatewayStrategy(Strategy):
-    """Boots the gateway.
+    """Boots the gateway and measures the time from power-on to each boot stage.
 
     The states build on each other. "shell" powers the gateway on, logs in on
     the serial console and registers the SSH key of the ShellDriver. "ssh"
@@ -40,8 +40,8 @@ class GatewayStrategy(Strategy):
     A transition to a state that is already covered by the current state does
     nothing.
 
-    The output and exit code of "systemctl is-system-running" are in
-    system_state.
+    The measured times are in boot_times, in seconds after power-on. The
+    output and exit code of "systemctl is-system-running" are in system_state.
     """
 
     bindings: ClassVar[dict[str, str]] = {
@@ -60,6 +60,8 @@ class GatewayStrategy(Strategy):
 
     def __attrs_post_init__(self):
         super().__attrs_post_init__()
+        self._power_on_time = None
+        self.boot_times = {}
         self.system_state = None
 
     @never_retry
@@ -99,10 +101,15 @@ class GatewayStrategy(Strategy):
     @step()
     def _boot_to_shell(self):
         self._power_off()
+        self.boot_times.clear()
         self.system_state = None
 
         self.target.activate(self.console)
         self.power.cycle()
+        self._power_on_time = time.monotonic()
+
+        self.console.expect(self.shell.login_prompt, timeout=self.shell.login_timeout)
+        self._record("serial_login_prompt")
 
         # Logs in and registers the SSH key.
         self.target.activate(self.shell)
@@ -116,6 +123,7 @@ class GatewayStrategy(Strategy):
 
         # The SSHDriver retries until its connection_timeout expires.
         self.target.activate(self.ssh)
+        self._record("ssh")
 
     def _wait_for_address(self):
         """Return the first IPv4 address of the gateway that is reachable from outside.
@@ -139,4 +147,10 @@ class GatewayStrategy(Strategy):
         stdout, _, exit_code = self.shell.run(
             "systemctl is-system-running --wait", timeout=self.system_running_timeout
         )
+        self._record("system_running")
         self.system_state = (stdout, exit_code)
+
+    def _record(self, stage):
+        elapsed = time.monotonic() - self._power_on_time
+        self.boot_times[stage] = elapsed
+        self.logger.info("Reached %s %.1f s after power-on", stage, elapsed)

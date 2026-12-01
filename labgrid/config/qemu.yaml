@@ -6,6 +6,13 @@ features:
   - qemu
 imports:
   - tfw.strategy
+options:
+  # Upper limits in seconds, counted from power-on. Emulation is slow, so
+  # these are generous.
+  boot_time_limits:
+    serial_login_prompt: 400
+    ssh: 500
+    system_running: 600
 # The kernel, device tree, root filesystem and config come from the Yocto
 # build for gardena-sg-qemuarm.
 # Build the image first with:

@@ -2,6 +2,24 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import pytest
+
+
+@pytest.mark.parametrize("stage", ["serial_login_prompt", "ssh", "system_running"])
+def test_boot_time(booted, env, record_property, stage):
+    """The gateway reaches each boot stage within the limit of the environment.
+
+    The limits are in the "boot_time_limits" option of the environment
+    configuration.
+    """
+    elapsed = booted.boot_times[stage]
+    limit = env.config.get_option("boot_time_limits")[stage]
+    record_property(f"boot_time_{stage}", round(elapsed, 1))
+
+    assert elapsed <= limit, (
+        f"{stage} reached {elapsed:.1f} s after power-on, the limit is {limit} s"
+    )
+
 
 def test_ssh_login(shell, ssh):
     """The registered SSH key gives access to the same gateway as the serial console."""

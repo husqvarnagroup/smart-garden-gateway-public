@@ -44,7 +44,7 @@ uv sync --python 3.12
 uv run pytest --lg-env config/gateway.yaml tests/
 ```
 
-### Boot Sequence
+### Boot Sequence and Boot Times
 
 The `GatewayStrategy` in `tfw/strategy.py` boots the gateway at the start of
 each test run. It does the following:
@@ -58,6 +58,12 @@ each test run. It does the following:
    SSH. Set `address` of the `NetworkService` in `config/gateway.yaml` to
    skip the lookup.
 5. Waits until `systemctl is-system-running --wait` returns.
+
+The time from power-on to the serial login prompt, the SSH connection and the
+end of the boot is measured. `tests/test_boot.py` compares these times with the
+`boot_time_limits` option of the environment configuration. The times are also
+written to the JUnit XML report as properties when pytest runs with
+`--junitxml`.
 
 ### Console Log
 
