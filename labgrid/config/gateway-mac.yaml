@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: GARDENA GmbH
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+imports:
+  - tfw.strategy
+options:
+  # Upper limits in seconds, counted from power-on. They are about 5 %
+  # above the measured times, so a slower boot is noticed.
+  boot_time_limits:
+    serial_login_prompt: 110
+    ssh: 140
+    system_running: 250
+targets:
+  main:
+    resources:
+      # USBSerialPort needs udev, which is not available on macOS.
+      # The device name depends on the USB port the adapter is plugged into,
+      # so it is taken from the environment variable LG_SERIAL_PORT.
+      # List the candidates with:
+      #
+      #     ls /dev/cu.usbserial-*
+      - RawSerialPort:
+          port: !template $LG_SERIAL_PORT
+          speed: 115200
+      # The address is read from the gateway over the serial console when it
+      # is empty.
+      - NetworkService:
+          address: ''
+          username: root
+    drivers:
+      - SerialDriver: {}
+      # The adapter's DTR line switches the gateway's power, which is on
+      # while DTR is asserted.
+      - SerialPortDigitalOutputDriver:
+          signal: dtr
+          invert: false
+      # `delay` is how long the gateway stays powered off during a cycle.
+      - DigitalOutputPowerDriver:
+          delay: 2.0
+      - ShellDriver:
+          login_prompt: 'GARDENA-[0-9a-f]{6} login: '
+          username: root
+          # The image's PS1 prints "ERROR: <code> | " before the prompt when
+          # the previous command exited non-zero
+          # (see display-error-on-nonzero-status.sh of busybox).
+          prompt: '(?:ERROR: \d+ \| )?root@GARDENA-[0-9a-f]{6}:~# '
+          # Covers the whole boot, from power-on to the login prompt. It is
+          # longer than the limit for the login prompt, so a slow boot fails
+          # the boot time test instead of timing out.
+          login_timeout: 180
+          # The console carries systemd's boot output as well, which would
+          # otherwise interleave with prompt detection.
+          post_login_settle_time: 2
+          # Is added to ~/.ssh/authorized_keys of root after login.
+          # The key pair is created by the test fixtures.
+          keyfile: ../ssh/id_ed25519.pub
+      - SSHDriver:
+          keyfile: ../ssh/id_ed25519
+          # Covers the time until the gateway has an address and dropbear
+          # accepts connections.
+          connection_timeout: 120.0
+      - GatewayStrategy: {}

@@ -20,6 +20,14 @@ it's necessary to update the gateway manually to the desired image before runnin
 
 To use a custom serial adapter change the serial port in `config/gateway.yaml` to the one in use.
 
+On macOS, use `config/gateway-mac.yaml` instead of `config/gateway.yaml`. It
+names the serial port by its device file, because udev is not available. Set
+the device file in `LG_SERIAL_PORT`:
+
+```
+LG_SERIAL_PORT=/dev/cu.usbserial-110 uv run pytest --lg-env config/gateway-mac.yaml tests/
+```
+
 ### Setup Test Project
 
 
