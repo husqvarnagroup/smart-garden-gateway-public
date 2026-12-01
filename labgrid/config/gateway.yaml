@@ -11,7 +11,11 @@ targets:
             # Using: https://github.com/easybe/ez-uart-adapter
             # See: `udevadm monitor --udev --property`.
             ID_SERIAL: 1a86_USB_Serial
-          speed: 115200            
+          speed: 115200
+      # The address is set at runtime from the gateway's eth0 IPv4 address.
+      - NetworkService:
+          address: ""
+          username: root
     drivers:
       - SerialDriver: {}
       # The adapter's RTS line switches the gateway's power, which is on
