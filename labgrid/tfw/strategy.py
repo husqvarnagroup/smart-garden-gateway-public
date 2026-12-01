@@ -40,7 +40,8 @@ class GatewayStrategy(Strategy):
     A transition to a state that is already covered by the current state does
     nothing.
 
-    The measured times are in boot_times, in seconds after power-on. The
+    The measured times are in boot_times, in seconds after power-on. The time
+    the SSHDriver took to connect is in ssh_connect_time, in seconds. The
     output and exit code of "systemctl is-system-running" are in system_state.
     """
 
@@ -62,6 +63,7 @@ class GatewayStrategy(Strategy):
         super().__attrs_post_init__()
         self._power_on_time = None
         self.boot_times = {}
+        self.ssh_connect_time = None
         self.system_state = None
 
     @never_retry
@@ -102,6 +104,7 @@ class GatewayStrategy(Strategy):
     def _boot_to_shell(self):
         self._power_off()
         self.boot_times.clear()
+        self.ssh_connect_time = None
         self.system_state = None
 
         self.target.activate(self.console)
@@ -122,7 +125,10 @@ class GatewayStrategy(Strategy):
             self.logger.info("Gateway has the address %s", networkservice.address)
 
         # The SSHDriver retries until its connection_timeout expires.
+        start = time.monotonic()
         self.target.activate(self.ssh)
+        self.ssh_connect_time = time.monotonic() - start
+        self.logger.info("Connected over SSH in %.1f s", self.ssh_connect_time)
         self._record("ssh")
 
     def _wait_for_address(self):

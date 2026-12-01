@@ -35,8 +35,11 @@ def test_boot_time(booted, env, record_property, stage):
     )
 
 
-def test_ssh_login(shell, ssh):
+def test_ssh_login(booted, shell, ssh, record_property):
     """The registered SSH key gives access to the same gateway as the serial console."""
+    logger.info("SSH connection setup took %.1f s", booted.ssh_connect_time)
+    record_property("ssh_connect_time", round(booted.ssh_connect_time, 1))
+
     serial_hostname = shell.run_check("hostname")
     ssh_hostname = ssh.run_check("hostname")
 
