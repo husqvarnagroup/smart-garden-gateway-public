@@ -2,7 +2,21 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+import logging
+
 import pytest
+
+logger = logging.getLogger(__name__)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def version_id(shell, record_testsuite_property):
+    """Log the VERSION_ID of the booted OS and add it to the JUnit XML report."""
+    stdout = shell.run_check('. /etc/os-release && echo "$VERSION_ID"')
+    version_id = stdout[0]
+    logger.info("VERSION_ID: %s", version_id)
+    record_testsuite_property("version_id", version_id)
+    return version_id
 
 
 @pytest.mark.parametrize("stage", ["serial_login_prompt", "ssh", "system_running"])
