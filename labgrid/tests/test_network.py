@@ -1,4 +1,5 @@
 import pytest
+from labgrid.exceptions import NoResourceFoundError
 from tfw.network import get_gateway_ip_address
 
 from tfw.utils import remove_or_touch_and_restore_empty_file
@@ -25,10 +26,19 @@ def test_gateway_ping(gateway_reachable_on_network):
     assert gateway_reachable_on_network
 
 
-def test_gateway_ssh_access(enable_local_ssh_access, shell):
+@pytest.fixture(scope="session")
+def gateway_ssh(enable_local_ssh_access, target, shell):
+    """Return an SSHDriver connected to the gateway's eth0 IPv4 address."""
+    try:
+        network_service = target.get_resource("NetworkService")
+    except NoResourceFoundError:
+        pytest.skip("Target has no NetworkService resource, so SSH is not tested")
+    network_service.address = get_gateway_ip_address(shell, protocol="ipv4")
+    return target.get_driver("SSHDriver")
+
+
+def test_gateway_ssh_access(gateway_ssh):
     """Test that we can SSH into the gateway after enabling local SSH access."""
-    ip = get_gateway_ip_address(shell, protocol="ipv4")
-    # todo: use SSH instead of shell.run to test SSH access
-    stdout, _, exit_code = shell.run("expr 2 + 3")
+    stdout, _, exit_code = gateway_ssh.run("expr 2 + 3")
     assert exit_code == 0, f"Failed to run command over SSH: {stdout}"
     assert stdout[0] == "5"
