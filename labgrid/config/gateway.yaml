@@ -38,3 +38,5 @@ targets:
           # The console carries systemd's boot output as well, which would
           # otherwise interleave with prompt detection.
           post_login_settle_time: 2
+      # No keyfile is set, so ssh uses the default key of the client.
+      - SSHDriver: {}
