@@ -25,9 +25,6 @@ def enable_local_ssh_access(gateway_reachable_on_network, shell):
 def test_gateway_network_active(gateway_network_active):
     assert gateway_network_active
 
-def test_gateway_ping(gateway_reachable_on_network):
-    assert gateway_reachable_on_network
-
 
 @pytest.fixture(scope="session")
 def gateway_ssh(enable_local_ssh_access, target, shell):
@@ -40,6 +37,7 @@ def gateway_ssh(enable_local_ssh_access, target, shell):
     return target.get_driver("SSHDriver")
 
 
+# TODO Remove this test when a real test using SSH is implemented
 def test_gateway_ssh_access(gateway_ssh):
     """Test that we can SSH into the gateway after enabling local SSH access."""
     stdout, _, exit_code = gateway_ssh.run("expr 2 + 3")
@@ -47,6 +45,7 @@ def test_gateway_ssh_access(gateway_ssh):
     assert stdout[0] == "5"
 
 
+# TODO Remove this test when a real test using SCP is implemented
 def test_gateway_scp_upload(gateway_ssh, tmp_path):
     """Test that a random file copied over SCP arrives unchanged in /tmp."""
     payload = os.urandom(4096)
@@ -60,4 +59,5 @@ def test_gateway_scp_upload(gateway_ssh, tmp_path):
         assert exit_code == 0, f"Failed to hash {remote_file}: {stdout}"
         assert stdout[0].split()[0] == hashlib.sha256(payload).hexdigest()
     finally:
-        gateway_ssh.run(f"rm -f {remote_file}")
+        pass
+        #gateway_ssh.run(f"rm -f {remote_file}")

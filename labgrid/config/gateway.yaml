@@ -39,4 +39,6 @@ targets:
           # otherwise interleave with prompt detection.
           post_login_settle_time: 2
       # No keyfile is set, so ssh uses the default key of the client.
-      - SSHDriver: {}
+      # Dropbear on the gateway has no SFTP support for scp, so use the legacy protocol (-O).
+      - SSHDriver:
+          explicit_scp_mode: true
