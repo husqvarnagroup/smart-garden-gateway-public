@@ -1,6 +1,7 @@
 import configparser
 import json
 import logging
+import socket
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -30,6 +31,7 @@ def qemu_test_environment_setup(target):
             with radio_module_simulation(radio_module_socket):
                 driver = target.get_driver("QEMUDriver", activate=False)
                 setup_qemu_driver(driver, radio_module_socket)
+                add_ssh_port_forward(driver, target.get_resource("NetworkService"))
                 yield target
     else:
         yield target
@@ -134,6 +136,33 @@ def add_radio_module_serial(driver, radio_module_socket):
         )
 
     driver.on_activate = on_activate_with_radio_module
+
+
+def add_ssh_port_forward(driver, networkservice):
+    """Forward a free local port to port 22 of the guest.
+
+    The port is stored in the NetworkService, which the SSHDriver connects to.
+    The forward can only be added while QEMU runs. QEMUDriver restores it by
+    itself after a power cycle, so it is added only once.
+    """
+
+    with socket.socket() as sock:
+        sock.bind((networkservice.address, 0))
+        networkservice.port = sock.getsockname()[1]
+
+    on = driver.on
+    forwarded = False
+
+    def on_with_port_forward():
+        nonlocal forwarded
+        on()
+        if not forwarded:
+            driver.add_port_forward(
+                "tcp", networkservice.address, networkservice.port, "", 22
+            )
+            forwarded = True
+
+    driver.on = on_with_port_forward
 
 
 def read_parse_json_skipping_text(self):

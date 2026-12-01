@@ -7,4 +7,5 @@
 .venv/
 **/__pycache__/
 console_main
+ssh/
 venv/

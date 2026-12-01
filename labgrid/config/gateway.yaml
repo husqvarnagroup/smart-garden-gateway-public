@@ -14,6 +14,11 @@ targets:
             # See: `udevadm monitor --udev --property`.
             ID_SERIAL: 1a86_USB_Serial
           speed: 115200            
+      # The address is read from the gateway over the serial console when it
+      # is empty.
+      - NetworkService:
+          address: ''
+          username: root
     drivers:
       - SerialDriver: {}
       # The adapter's DTR line switches the gateway's power, which is on
@@ -36,4 +41,12 @@ targets:
           # The console carries systemd's boot output as well, which would
           # otherwise interleave with prompt detection.
           post_login_settle_time: 2
+          # Is added to ~/.ssh/authorized_keys of root after login.
+          # The key pair is created by the test fixtures.
+          keyfile: ../ssh/id_ed25519.pub
+      - SSHDriver:
+          keyfile: ../ssh/id_ed25519
+          # Covers the time until the gateway has an address and dropbear
+          # accepts connections.
+          connection_timeout: 120.0
       - GatewayStrategy: {}

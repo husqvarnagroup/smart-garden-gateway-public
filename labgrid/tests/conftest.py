@@ -3,6 +3,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import logging
+import subprocess
+from pathlib import Path
 
 import pytest
 from labgrid import ConsoleLoggingReporter
@@ -33,6 +35,32 @@ def target(target):
 
 
 @pytest.fixture(scope="session")
+def ssh_key(target):
+    """Create the SSH key pair that the ShellDriver registers on the gateway.
+
+    The key pair is kept between runs, so authorized_keys on the gateway does
+    not grow with every run.
+    """
+    ssh = target.get_driver("SSHDriver", activate=False)
+    keyfile = Path(target.env.config.resolve_path(ssh.keyfile))
+    if not keyfile.exists():
+        logger.info("Creating SSH key pair %s", keyfile)
+        keyfile.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "labgrid"]
+            + ["-f", str(keyfile)],
+            check=True,
+        )
+    return keyfile
+
+
+@pytest.fixture(scope="session")
+def strategy(strategy, ssh_key):
+    """Return the GatewayStrategy once the SSH key pair exists."""
+    return strategy
+
+
+@pytest.fixture(scope="session")
 def booted(strategy):
     """Power-cycle the gateway and wait until systemd has finished booting.
 
@@ -46,6 +74,11 @@ def booted(strategy):
 @pytest.fixture(scope="session")
 def shell(booted, target):
     return target.get_driver("ShellDriver")
+
+
+@pytest.fixture(scope="session")
+def ssh(booted, target):
+    return target.get_driver("SSHDriver")
 
 
 @pytest.fixture(scope="session")

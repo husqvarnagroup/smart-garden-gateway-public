@@ -12,7 +12,13 @@ imports:
 # `./scripts/bbwrapper.sh qemuarm gardena-image-foss-bnw`
 targets:
   main:
-    resources: {}
+    resources:
+      # The port is filled programmatically in the test fixtures. It is
+      # forwarded to port 22 of the guest.
+      - NetworkService:
+          address: 127.0.0.1
+          username: root
+          port: 0
     drivers:
       - QEMUDriver:
           # qemu_bin, machine and memory are filled programmatically in
@@ -34,6 +40,10 @@ targets:
           prompt: '(?:ERROR: \d+ \| )?root@GARDENA-[0-9a-f]{6}:~# '
           login_timeout: 400
           post_login_settle_time: 2
+          keyfile: ../ssh/id_ed25519.pub
+      - SSHDriver:
+          keyfile: ../ssh/id_ed25519
+          connection_timeout: 120.0
       - GatewayStrategy: {}
 images:
   # These two filenames could also be read from the *.qemuboot.conf file, but

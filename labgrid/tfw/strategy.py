@@ -8,19 +8,25 @@ The environment configuration loads this module through its "imports" list.
 """
 
 import enum
+import re
+import time
 from typing import ClassVar
 
 import attr
 from labgrid.factory import target_factory
 from labgrid.step import step
 from labgrid.strategy import Strategy, StrategyError, never_retry
+from labgrid.util import Timeout
+
+IPV4_ADDRESS = re.compile(r"inet (\d+\.\d+\.\d+\.\d+)/")
 
 
 class Status(enum.Enum):
     unknown = 0
     off = 1
     shell = 2
-    booted = 3
+    ssh = 3
+    booted = 4
 
 
 @target_factory.reg_driver
@@ -28,8 +34,9 @@ class Status(enum.Enum):
 class GatewayStrategy(Strategy):
     """Boots the gateway.
 
-    The states build on each other. "shell" powers the gateway on and logs in
-    on the serial console. "booted" waits until systemd has finished booting.
+    The states build on each other. "shell" powers the gateway on, logs in on
+    the serial console and registers the SSH key of the ShellDriver. "ssh"
+    connects over SSH. "booted" waits until systemd has finished booting.
     A transition to a state that is already covered by the current state does
     nothing.
 
@@ -41,6 +48,7 @@ class GatewayStrategy(Strategy):
         "power": "PowerProtocol",
         "console": "ConsoleProtocol",
         "shell": "ShellDriver",
+        "ssh": "SSHDriver",
     }
 
     status = attr.ib(default=Status.unknown)
@@ -74,6 +82,7 @@ class GatewayStrategy(Strategy):
 
         stages = {
             Status.shell: self._boot_to_shell,
+            Status.ssh: self._connect_ssh,
             Status.booted: self._await_system_running,
         }
         for stage_status, stage in stages.items():
@@ -82,6 +91,7 @@ class GatewayStrategy(Strategy):
                 self.status = stage_status
 
     def _power_off(self):
+        self.target.deactivate(self.ssh)
         self.target.deactivate(self.shell)
         self.target.activate(self.power)
         self.power.off()
@@ -93,7 +103,36 @@ class GatewayStrategy(Strategy):
 
         self.target.activate(self.console)
         self.power.cycle()
+
+        # Logs in and registers the SSH key.
         self.target.activate(self.shell)
+
+    @step()
+    def _connect_ssh(self):
+        networkservice = self.ssh.networkservice
+        if not networkservice.address:
+            networkservice.address = self._wait_for_address()
+            self.logger.info("Gateway has the address %s", networkservice.address)
+
+        # The SSHDriver retries until its connection_timeout expires.
+        self.target.activate(self.ssh)
+
+    def _wait_for_address(self):
+        """Return the first IPv4 address of the gateway that is reachable from outside.
+
+        Loopback and link-local addresses are ignored.
+        """
+        timeout = Timeout(self.ssh.connection_timeout)
+        while not timeout.expired:
+            stdout, _, _ = self.shell.run("ip -4 addr show")
+            for address in IPV4_ADDRESS.findall("\n".join(stdout)):
+                if not address.startswith(("127.", "169.254.")):
+                    return address
+            time.sleep(1)
+
+        raise StrategyError(
+            f"gateway has no IPv4 address after {self.ssh.connection_timeout} s"
+        )
 
     @step()
     def _await_system_running(self):

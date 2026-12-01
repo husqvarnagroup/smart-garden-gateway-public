@@ -4,7 +4,8 @@ This directory contains tests for the GARDENA smart Gateway that drive the
 gateway over its serial console with [labgrid](https://labgrid.readthedocs.io/).
 
 Only a serial adapter whose DTR line switches the gateway's power is
-required to run the tests on a real gateway.
+required to run the tests on a real gateway. The test host also needs a
+network connection to the gateway, because some tests use SSH.
 
 It's expected that the test run on a Linux machine.
 
@@ -50,7 +51,13 @@ each test run. It does the following:
 
 1. Power-cycles the gateway.
 2. Waits for the login prompt on the serial console and logs in.
-3. Waits until `systemctl is-system-running --wait` returns.
+3. Adds the public key `ssh/id_ed25519.pub` to `authorized_keys` of root.
+   The key pair is created on the first run. The `ssh` directory is not
+   tracked by git.
+4. Reads the gateway's IPv4 address over the serial console and connects over
+   SSH. Set `address` of the `NetworkService` in `config/gateway.yaml` to
+   skip the lookup.
+5. Waits until `systemctl is-system-running --wait` returns.
 
 ### Console Log
 
@@ -67,6 +74,9 @@ Build the image first, then select the QEMU environment (from the repository roo
 cd labgrid
 uv run pytest --lg-env config/qemu.yaml tests/
 ```
+
+SSH connects to a free local port, which QEMU forwards to port 22 of the
+guest.
 
 The build directory and deploy path are fixed
 (`build-qemuarm/tmp/deploy/images/gardena-sg-qemuarm`), so no extra
