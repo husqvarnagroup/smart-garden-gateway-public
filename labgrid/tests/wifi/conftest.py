@@ -2,9 +2,10 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Fixtures that join the gateway's AP from inside a Docker container.
+"""Fixtures for the Wi-Fi tests with an adapter in a Docker container.
 
-A dedicated adapter on the host is moved into the network namespace of a
+The container either joins the gateway's AP or runs an AP for the gateway
+to join. A dedicated adapter on the host is moved into the network namespace of a
 container. The host's own networking and routing stay untouched. When the
 container ends, the kernel returns the adapter to the host.
 
@@ -39,6 +40,31 @@ GATEWAY_AP_TIMEOUT = 120
 # The AP may show up only some time after hostapd has started.
 GATEWAY_AP_SCAN_TIMEOUT = 120
 GATEWAY_ETH_IFACE = "eth0"
+
+HOSTAPD_CONF = "/tmp/hostapd.conf"
+HOSTAPD_LOG = "/tmp/hostapd.log"
+HOSTAPD_TIMEOUT = 20
+
+# The AP in the container that the gateway joins as a station.
+CONTAINER_AP_SSID = "labgrid-wifi-test"
+CONTAINER_AP_PASSPHRASE = "labgrid-wifi-test"
+CONTAINER_AP_CHANNEL = 6
+CONTAINER_AP_INTERFACE = ipaddress.ip_interface("192.168.77.1/24")
+CONTAINER_AP_DHCP_RANGE = ("192.168.77.10", "192.168.77.50")
+
+# The ciphers of the container's AP. "wpa-mixed" uses CCMP for unicast
+# frames and TKIP for group frames, which the gateway only receives.
+CONTAINER_AP_SECURITY = {
+    "wpa2-ccmp": "wpa=2\nrsn_pairwise=CCMP\n",
+    "wpa2-tkip": "wpa=2\nrsn_pairwise=TKIP\n",
+    "wpa-tkip": "wpa=1\nwpa_pairwise=TKIP\n",
+    "wpa-mixed": "wpa=3\nwpa_pairwise=TKIP\nrsn_pairwise=CCMP\n",
+}
+
+GATEWAY_WPA_CONF = "/etc/wpa_supplicant/wpa_supplicant-wlan0.conf"
+GATEWAY_WPA_CONF_BACKUP = "/tmp/wpa_supplicant-wlan0.conf"
+# The HCGW takes up to 30 s to associate.
+GATEWAY_STATION_TIMEOUT = 90
 
 container_key = pytest.StashKey["WifiContainer"]()
 
@@ -312,12 +338,14 @@ def gateway_iperf3(gateway_system_is_running, shell):
         shell.run_check("opkg update && opkg install iperf3", timeout=300)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def gateway_ap(gateway_iperf3, shell):
     """Starts the AP of the gateway and returns its SSID.
 
     The accessory-server only opens the AP if there is no Ethernet
     connection, so eth0 is set down first. The AP has no password.
+    The scope is the module, so that the station tests find the gateway
+    with Ethernet.
     """
     shell.run_check(f"ip link set {GATEWAY_ETH_IFACE} down")
     try:
@@ -340,6 +368,7 @@ def gateway_ap(gateway_iperf3, shell):
         yield ssid
     finally:
         shell.run(f"ip link set {GATEWAY_ETH_IFACE} up")
+        shell.run("systemctl restart accessory-server")
 
 
 @pytest.fixture
@@ -384,10 +413,146 @@ def ap_connection(wifi_config, wifi_container, gateway_ap):
         yield lease
 
 
+@dataclass
+class ContainerAP:
+    wifi: WifiContainer
+    security: str
+    address: ipaddress.IPv4Address
+
+    def log(self):
+        return self.wifi.run("cat", HOSTAPD_LOG)[1]
+
+    def mic_failures(self):
+        """Returns the lines in which hostapd reports Michael MIC failures."""
+        return [
+            line for line in self.log().splitlines() if "Michael MIC failure" in line
+        ]
+
+
+def hostapd_config(iface, security):
+    # With WMM, the gateway sends QoS frames, whose TID is part of the MIC.
+    return (
+        f"interface={iface}\n"
+        "driver=nl80211\n"
+        "ctrl_interface=/run/hostapd\n"
+        "logger_stdout=-1\n"
+        "logger_stdout_level=2\n"
+        f"ssid={CONTAINER_AP_SSID}\n"
+        "hw_mode=g\n"
+        f"channel={CONTAINER_AP_CHANNEL}\n"
+        "wmm_enabled=1\n"
+        "auth_algs=1\n"
+        "wpa_key_mgmt=WPA-PSK\n"
+        f"wpa_passphrase={CONTAINER_AP_PASSPHRASE}\n"
+    ) + CONTAINER_AP_SECURITY[security]
+
+
+@pytest.fixture
+def container_ap(request, wifi_container):
+    """Runs an AP with a DHCP server in the container.
+
+    The parameter is a key of CONTAINER_AP_SECURITY.
+    """
+    wifi = wifi_container
+    security = request.param
+
+    modes = wifi.check("iw", "list").splitlines()
+    if "* AP" not in map(str.strip, modes):
+        pytest.skip(f"{wifi.iface} does not support AP mode")
+
+    ap = ContainerAP(wifi, security, CONTAINER_AP_INTERFACE.ip)
+    wifi.put_file(HOSTAPD_CONF, hostapd_config(wifi.iface, security))
+    wifi.check("ip", "addr", "add", str(CONTAINER_AP_INTERFACE), "dev", wifi.iface)
+    try:
+        wifi.container.exec_run(
+            ["sh", "-c", f"exec hostapd -t {HOSTAPD_CONF} > {HOSTAPD_LOG} 2>&1"],
+            detach=True,
+        )
+        deadline = time.monotonic() + HOSTAPD_TIMEOUT
+        while "AP-ENABLED" not in ap.log():
+            if wifi.run("pgrep", "hostapd")[0] != 0:
+                pytest.fail(f"hostapd exited:\n{ap.log()}")
+            if time.monotonic() > deadline:
+                pytest.fail(
+                    f"hostapd did not start within {HOSTAPD_TIMEOUT} s:\n{ap.log()}"
+                )
+            time.sleep(0.5)
+        logger.info("Container AP %s up with %s", CONTAINER_AP_SSID, security)
+
+        # The empty router option keeps the gateway's default route on
+        # Ethernet.
+        first, last = CONTAINER_AP_DHCP_RANGE
+        wifi.check(
+            "dnsmasq",
+            f"--interface={wifi.iface}",
+            "--bind-interfaces",
+            "--port=0",
+            f"--dhcp-range={first},{last},1h",
+            "--dhcp-option=3",
+            "--dhcp-leasefile=/tmp/dnsmasq.leases",
+        )
+        yield ap
+    finally:
+        wifi.run("pkill", "dnsmasq")
+        wifi.run("pkill", "hostapd")
+        wifi.run("ip", "addr", "flush", "dev", wifi.iface)
+
+
+def gateway_station_address(shell):
+    """Returns the gateway's address in the container AP's network, if any."""
+    stdout, _, _ = shell.run(f"ip -4 addr show dev {GATEWAY_AP_IFACE}")
+    for line in stdout:
+        fields = line.split()
+        if "inet" in fields:
+            interface = ipaddress.ip_interface(fields[fields.index("inet") + 1])
+            if interface.network == CONTAINER_AP_INTERFACE.network:
+                return interface.ip
+    return None
+
+
+@pytest.fixture
+def gateway_station(gateway_iperf3, shell, container_ap):
+    """Joins the container's AP with the gateway and returns its address.
+
+    The configuration of wpa_supplicant@wlan0 is replaced for the test and
+    restored afterwards.
+    """
+    # wpa_supplicant@.service does not start while hostapd@wlan0 is active.
+    shell.run(f"systemctl stop hostapd@{GATEWAY_AP_IFACE}")
+    shell.run_check(f"cp {GATEWAY_WPA_CONF} {GATEWAY_WPA_CONF_BACKUP}")
+    try:
+        lines = (
+            "ctrl_interface=DIR=/var/run/wpa_supplicant",
+            "network={",
+            f'    ssid="{CONTAINER_AP_SSID}"',
+            f'    psk="{CONTAINER_AP_PASSPHRASE}"',
+            "}",
+        )
+        quoted = " ".join(f"'{line}'" for line in lines)
+        shell.run_check(f"printf '%s\\n' {quoted} > {GATEWAY_WPA_CONF}")
+        shell.run_check(f"systemctl restart wpa_supplicant@{GATEWAY_AP_IFACE}")
+
+        deadline = time.monotonic() + GATEWAY_STATION_TIMEOUT
+        while (address := gateway_station_address(shell)) is None:
+            if time.monotonic() > deadline:
+                failures = "\n".join(container_ap.mic_failures()) or "none"
+                pytest.fail(
+                    f"The gateway got no address from {CONTAINER_AP_SSID!r} within"
+                    f" {GATEWAY_STATION_TIMEOUT} s. Michael MIC failures: {failures}"
+                )
+            time.sleep(2)
+        logger.info("Gateway joined %s as %s", CONTAINER_AP_SSID, address)
+        yield address
+    finally:
+        shell.run(f"cp {GATEWAY_WPA_CONF_BACKUP} {GATEWAY_WPA_CONF}")
+        shell.run(f"systemctl restart wpa_supplicant@{GATEWAY_AP_IFACE}")
+
+
 def diagnostics(wifi):
     sections = []
     for title, cmd in (
         ("wpa_supplicant log", ["tail", "-n", "200", WPA_LOG]),
+        ("hostapd log", ["tail", "-n", "200", HOSTAPD_LOG]),
         ("wpa_cli scan_results", ["wpa_cli", "-i", wifi.iface, "scan_results"]),
         ("ip addr", ["ip", "addr"]),
         ("ip route", ["ip", "route"]),
