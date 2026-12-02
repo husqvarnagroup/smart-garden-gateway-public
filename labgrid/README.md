@@ -138,4 +138,13 @@ The iperf3 server runs in the container and the gateway runs the client.
 This way, the firewall of the gateway needs no changes. Each direction
 runs for 10 s and must reach more than 4 Mbit/s.
 
+`test_station` turns this around. hostapd and dnsmasq run an AP in the
+container, and the gateway joins it with `wpa_supplicant@wlan0`. The
+original configuration of the service is restored afterwards. The test
+runs once per cipher: WPA2 with CCMP, WPA2 with TKIP, WPA with TKIP, and
+WPA/WPA2 with CCMP for unicast and TKIP for group frames. It fails if
+hostapd reports a Michael MIC failure. `test_station_unicode_ssid` joins
+an AP with the SSID `éléphant français 🐘` and checks that iw shows it.
+The adapter must support AP mode, or these tests are skipped.
+
 Only one test session can use an adapter at a time.
