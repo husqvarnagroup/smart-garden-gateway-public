@@ -155,7 +155,8 @@ container, and the gateway joins it with `wpa_supplicant@wlan0`. The
 original configuration of the service is restored afterwards. The test
 runs once per cipher: WPA2 with CCMP, WPA2 with TKIP, WPA with TKIP, and
 WPA/WPA2 with CCMP for unicast and TKIP for group frames. It fails if
-hostapd reports a Michael MIC failure. The adapter must support AP mode,
-or the test is skipped.
+hostapd reports a Michael MIC failure. `test_station_unicode_ssid` joins
+an AP with the SSID `éléphant français 🐘` and checks that iw shows it.
+The adapter must support AP mode, or these tests are skipped.
 
 Only one test session can use an adapter at a time.

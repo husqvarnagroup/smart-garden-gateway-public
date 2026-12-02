@@ -416,6 +416,7 @@ def ap_connection(wifi_config, wifi_container, gateway_ap):
 @dataclass
 class ContainerAP:
     wifi: WifiContainer
+    ssid: str
     security: str
     address: ipaddress.IPv4Address
 
@@ -429,15 +430,17 @@ class ContainerAP:
         ]
 
 
-def hostapd_config(iface, security):
-    # With WMM, the gateway sends QoS frames, whose TID is part of the MIC.
+def hostapd_config(iface, ssid, security):
+    # ssid2 takes the SSID in hex, so it may contain any character. With
+    # WMM, the gateway sends QoS frames, whose TID is part of the MIC.
     return (
         f"interface={iface}\n"
         "driver=nl80211\n"
         "ctrl_interface=/run/hostapd\n"
         "logger_stdout=-1\n"
         "logger_stdout_level=2\n"
-        f"ssid={CONTAINER_AP_SSID}\n"
+        f"ssid2={ssid.encode().hex()}\n"
+        "utf8_ssid=1\n"
         "hw_mode=g\n"
         f"channel={CONTAINER_AP_CHANNEL}\n"
         "wmm_enabled=1\n"
@@ -448,7 +451,16 @@ def hostapd_config(iface, security):
 
 
 @pytest.fixture
-def container_ap(request, wifi_container):
+def container_ap_ssid():
+    """Returns the SSID of the container's AP.
+
+    A test may parametrize it to use another SSID.
+    """
+    return CONTAINER_AP_SSID
+
+
+@pytest.fixture
+def container_ap(request, wifi_container, container_ap_ssid):
     """Runs an AP with a DHCP server in the container.
 
     The parameter is a key of CONTAINER_AP_SECURITY.
@@ -460,8 +472,9 @@ def container_ap(request, wifi_container):
     if "* AP" not in map(str.strip, modes):
         pytest.skip(f"{wifi.iface} does not support AP mode")
 
-    ap = ContainerAP(wifi, security, CONTAINER_AP_INTERFACE.ip)
-    wifi.put_file(HOSTAPD_CONF, hostapd_config(wifi.iface, security))
+    ssid = container_ap_ssid
+    ap = ContainerAP(wifi, ssid, security, CONTAINER_AP_INTERFACE.ip)
+    wifi.put_file(HOSTAPD_CONF, hostapd_config(wifi.iface, ssid, security))
     wifi.check("ip", "addr", "add", str(CONTAINER_AP_INTERFACE), "dev", wifi.iface)
     try:
         wifi.container.exec_run(
@@ -477,7 +490,7 @@ def container_ap(request, wifi_container):
                     f"hostapd did not start within {HOSTAPD_TIMEOUT} s:\n{ap.log()}"
                 )
             time.sleep(0.5)
-        logger.info("Container AP %s up with %s", CONTAINER_AP_SSID, security)
+        logger.info("Container AP %s up with %s", ssid, security)
 
         # The empty router option keeps the gateway's default route on
         # Ethernet.
@@ -515,7 +528,8 @@ def gateway_station(gateway_iperf3, shell, container_ap):
     """Joins the container's AP with the gateway and returns its address.
 
     The configuration of wpa_supplicant@wlan0 is replaced for the test and
-    restored afterwards.
+    restored afterwards. The SSID is written in hex, so it may contain any
+    character.
     """
     # wpa_supplicant@.service does not start while hostapd@wlan0 is active.
     shell.run(f"systemctl stop hostapd@{GATEWAY_AP_IFACE}")
@@ -524,7 +538,7 @@ def gateway_station(gateway_iperf3, shell, container_ap):
         lines = (
             "ctrl_interface=DIR=/var/run/wpa_supplicant",
             "network={",
-            f'    ssid="{CONTAINER_AP_SSID}"',
+            f"    ssid={container_ap.ssid.encode().hex()}",
             f'    psk="{CONTAINER_AP_PASSPHRASE}"',
             "}",
         )
@@ -537,11 +551,11 @@ def gateway_station(gateway_iperf3, shell, container_ap):
             if time.monotonic() > deadline:
                 failures = "\n".join(container_ap.mic_failures()) or "none"
                 pytest.fail(
-                    f"The gateway got no address from {CONTAINER_AP_SSID!r} within"
+                    f"The gateway got no address from {container_ap.ssid!r} within"
                     f" {GATEWAY_STATION_TIMEOUT} s. Michael MIC failures: {failures}"
                 )
             time.sleep(2)
-        logger.info("Gateway joined %s as %s", CONTAINER_AP_SSID, address)
+        logger.info("Gateway joined %s as %s", container_ap.ssid, address)
         yield address
     finally:
         shell.run(f"cp {GATEWAY_WPA_CONF_BACKUP} {GATEWAY_WPA_CONF}")
