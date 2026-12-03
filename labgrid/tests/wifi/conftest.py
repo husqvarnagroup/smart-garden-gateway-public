@@ -49,6 +49,8 @@ HOSTAPD_TIMEOUT = 20
 CONTAINER_AP_SSID = "labgrid-wifi-test"
 CONTAINER_AP_PASSPHRASE = "labgrid-wifi-test"
 CONTAINER_AP_CHANNEL = 6
+# Channels 12 and 13 need a country that allows them.
+CONTAINER_AP_COUNTRY = "DE"
 CONTAINER_AP_INTERFACE = ipaddress.ip_interface("192.168.77.1/24")
 CONTAINER_AP_DHCP_RANGE = ("192.168.77.10", "192.168.77.50")
 
@@ -59,6 +61,13 @@ CONTAINER_AP_SECURITY = {
     "wpa2-tkip": "wpa=2\nrsn_pairwise=TKIP\n",
     "wpa-tkip": "wpa=1\nwpa_pairwise=TKIP\n",
     "wpa-mixed": "wpa=3\nwpa_pairwise=TKIP\nrsn_pairwise=CCMP\n",
+}
+
+# The 802.11 modes of the container's AP.
+CONTAINER_AP_MODE = {
+    "b": "hw_mode=b\n",
+    "g": "hw_mode=g\n",
+    "n": "hw_mode=g\nieee80211n=1\n",
 }
 
 GATEWAY_WPA_CONF = "/etc/wpa_supplicant/wpa_supplicant-wlan0.conf"
@@ -418,6 +427,8 @@ class ContainerAP:
     wifi: WifiContainer
     ssid: str
     security: str
+    channel: int
+    mode: str
     address: ipaddress.IPv4Address
 
     def log(self):
@@ -430,24 +441,30 @@ class ContainerAP:
         ]
 
 
-def hostapd_config(iface, ssid, security):
+def hostapd_config(iface, ssid, security, channel, mode):
     # ssid2 takes the SSID in hex, so it may contain any character. With
     # WMM, the gateway sends QoS frames, whose TID is part of the MIC.
+    # ieee80211d announces the country in the beacons.
     return (
-        f"interface={iface}\n"
-        "driver=nl80211\n"
-        "ctrl_interface=/run/hostapd\n"
-        "logger_stdout=-1\n"
-        "logger_stdout_level=2\n"
-        f"ssid2={ssid.encode().hex()}\n"
-        "utf8_ssid=1\n"
-        "hw_mode=g\n"
-        f"channel={CONTAINER_AP_CHANNEL}\n"
-        "wmm_enabled=1\n"
-        "auth_algs=1\n"
-        "wpa_key_mgmt=WPA-PSK\n"
-        f"wpa_passphrase={CONTAINER_AP_PASSPHRASE}\n"
-    ) + CONTAINER_AP_SECURITY[security]
+        (
+            f"interface={iface}\n"
+            "driver=nl80211\n"
+            "ctrl_interface=/run/hostapd\n"
+            "logger_stdout=-1\n"
+            "logger_stdout_level=2\n"
+            f"ssid2={ssid.encode().hex()}\n"
+            "utf8_ssid=1\n"
+            f"country_code={CONTAINER_AP_COUNTRY}\n"
+            "ieee80211d=1\n"
+            f"channel={channel}\n"
+            "wmm_enabled=1\n"
+            "auth_algs=1\n"
+            "wpa_key_mgmt=WPA-PSK\n"
+            f"wpa_passphrase={CONTAINER_AP_PASSPHRASE}\n"
+        )
+        + CONTAINER_AP_MODE[mode]
+        + CONTAINER_AP_SECURITY[security]
+    )
 
 
 @pytest.fixture
@@ -460,7 +477,27 @@ def container_ap_ssid():
 
 
 @pytest.fixture
-def container_ap(request, wifi_container, container_ap_ssid):
+def container_ap_channel():
+    """Returns the channel of the container's AP.
+
+    A test may parametrize it to use another channel.
+    """
+    return CONTAINER_AP_CHANNEL
+
+
+@pytest.fixture
+def container_ap_mode():
+    """Returns the 802.11 mode of the container's AP, a key of CONTAINER_AP_MODE.
+
+    A test may parametrize it to use another mode.
+    """
+    return "g"
+
+
+@pytest.fixture
+def container_ap(
+    request, wifi_container, container_ap_ssid, container_ap_channel, container_ap_mode
+):
     """Runs an AP with a DHCP server in the container.
 
     The parameter is a key of CONTAINER_AP_SECURITY.
@@ -473,8 +510,12 @@ def container_ap(request, wifi_container, container_ap_ssid):
         pytest.skip(f"{wifi.iface} does not support AP mode")
 
     ssid = container_ap_ssid
-    ap = ContainerAP(wifi, ssid, security, CONTAINER_AP_INTERFACE.ip)
-    wifi.put_file(HOSTAPD_CONF, hostapd_config(wifi.iface, ssid, security))
+    channel = container_ap_channel
+    mode = container_ap_mode
+    ap = ContainerAP(wifi, ssid, security, channel, mode, CONTAINER_AP_INTERFACE.ip)
+    wifi.put_file(
+        HOSTAPD_CONF, hostapd_config(wifi.iface, ssid, security, channel, mode)
+    )
     wifi.check("ip", "addr", "add", str(CONTAINER_AP_INTERFACE), "dev", wifi.iface)
     try:
         wifi.container.exec_run(
@@ -490,7 +531,13 @@ def container_ap(request, wifi_container, container_ap_ssid):
                     f"hostapd did not start within {HOSTAPD_TIMEOUT} s:\n{ap.log()}"
                 )
             time.sleep(0.5)
-        logger.info("Container AP %s up with %s", ssid, security)
+        logger.info(
+            "Container AP %s up with %s on channel %d (802.11%s)",
+            ssid,
+            security,
+            channel,
+            mode,
+        )
 
         # The empty router option keeps the gateway's default route on
         # Ethernet.
