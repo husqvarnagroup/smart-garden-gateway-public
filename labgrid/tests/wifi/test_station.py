@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import re
+from dataclasses import dataclass
 
 import pytest
 
@@ -11,8 +12,24 @@ from .iperf3 import MIN_THROUGHPUT, iperf3_throughput
 pytestmark = pytest.mark.lg_feature("wifi")
 
 PING_COUNT = 20
+PING_INTERVAL = 0.2
 # The share of lost pings that is still accepted, in percent.
 MAX_PING_LOSS = 10
+# The limits of the round-trip time, in milliseconds.
+MAX_PING_AVG = 5.5
+MAX_PING_MDEV = 7.0
+
+# The channels and 802.11 modes that the gateway joins.
+CHANNELS = [1, 6, 11, 12, 13]
+MODES = ["b", "g", "n"]
+
+# The tx power that iw reports in station mode, by the output of uname -m.
+# The HCGW limits it to 15 dBm in wpa_supplicant@.service (SG-16157). The
+# LCGW uses a regulatory.db with 10 dBm less.
+TX_POWER = {
+    "armv5tejl": 14.0,  # HCGW
+    "mips": 10.0,  # LCGW
+}
 
 # 25 bytes in UTF-8. Escaped as in the output of iw, the SSID takes 55
 # characters, more than the 32 bytes an SSID may have (SG-17089).
@@ -33,11 +50,42 @@ def iw_escaped(ssid):
     return "".join(chars)
 
 
-def ping_loss(shell, address):
-    """Pings from the gateway and returns the packet loss in percent."""
-    stdout, _, _ = shell.run(f"ping -c {PING_COUNT} {address}", timeout=PING_COUNT + 30)
-    match = re.search(r"(\d+)% packet loss", "\n".join(stdout))
-    return int(match.group(1)) if match else 100
+@dataclass
+class PingStats:
+    loss: float
+    avg: float | None
+    mdev: float | None
+
+
+def ping(wifi, address):
+    """Pings the gateway from the container and returns the statistics.
+
+    The loss is in percent and the round-trip times are in milliseconds.
+    Without any reply, there are no round-trip times.
+    """
+    _, output = wifi.run(
+        "ping", "-c", str(PING_COUNT), "-i", str(PING_INTERVAL), str(address)
+    )
+    loss = re.search(r"([\d.]+)% packet loss", output)
+    rtt = re.search(
+        r"rtt min/avg/max/mdev = [\d.]+/([\d.]+)/[\d.]+/([\d.]+) ms", output
+    )
+    return PingStats(
+        loss=float(loss.group(1)) if loss else 100.0,
+        avg=float(rtt.group(1)) if rtt else None,
+        mdev=float(rtt.group(2)) if rtt else None,
+    )
+
+
+def check_ping(stats):
+    """Checks the packet loss and the round-trip time."""
+    print(
+        f"Ping: {stats.loss:g}% loss, average {stats.avg} ms,"
+        f" standard deviation {stats.mdev} ms"
+    )
+    assert stats.loss <= MAX_PING_LOSS
+    assert stats.avg <= MAX_PING_AVG
+    assert stats.mdev <= MAX_PING_MDEV
 
 
 @pytest.mark.parametrize(
@@ -52,9 +100,9 @@ def test_station(shell, container_ap, gateway_station, iperf3_server):
     """
     server = container_ap.address
 
-    loss = ping_loss(shell, server)
+    stats = ping(container_ap.wifi, gateway_station)
     assert not container_ap.mic_failures(), "\n".join(container_ap.mic_failures())
-    assert loss <= MAX_PING_LOSS
+    check_ping(stats)
 
     from_gateway = iperf3_throughput(shell, server, reverse=False)
     to_gateway = iperf3_throughput(shell, server, reverse=True)
@@ -79,4 +127,27 @@ def test_station_unicode_ssid(shell, container_ap, gateway_station):
     ssids = [line.strip().removeprefix("SSID: ") for line in stdout if "SSID: " in line]
     assert ssids == [iw_escaped(UNICODE_SSID)]
 
-    assert ping_loss(shell, container_ap.address) <= MAX_PING_LOSS
+    check_ping(ping(container_ap.wifi, gateway_station))
+
+
+@pytest.mark.parametrize("container_ap", ["wpa2-ccmp"], indirect=True)
+@pytest.mark.parametrize("container_ap_channel", CHANNELS, ids=lambda c: f"ch{c}")
+@pytest.mark.parametrize("container_ap_mode", MODES, ids=lambda m: f"802.11{m}")
+def test_station_channel(shell, container_ap, gateway_station):
+    """Joins an AP on the given channel and in the given 802.11 mode.
+
+    Checks the channel and the tx power that iw reports, and the round-trip
+    time of pings from the container.
+    """
+    machine = shell.run_check("uname -m")[0].strip()
+    if machine not in TX_POWER:
+        pytest.fail(f"No tx power known for {machine}")
+
+    info = "\n".join(shell.run_check("iw dev wlan0 info"))
+    print(info)
+    channel = container_ap.channel
+    frequency = 2407 + 5 * channel
+    assert f"channel {channel} ({frequency} MHz)" in info
+    assert f"txpower {TX_POWER[machine]:.2f} dBm" in info
+
+    check_ping(ping(container_ap.wifi, gateway_station))

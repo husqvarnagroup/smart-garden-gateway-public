@@ -157,6 +157,14 @@ runs once per cipher: WPA2 with CCMP, WPA2 with TKIP, WPA with TKIP, and
 WPA/WPA2 with CCMP for unicast and TKIP for group frames. It fails if
 hostapd reports a Michael MIC failure. `test_station_unicode_ssid` joins
 an AP with the SSID `éléphant français 🐘` and checks that iw shows it.
-The adapter must support AP mode, or these tests are skipped.
+`test_station_channel` joins an AP on channels 1, 6, 11, 12 and 13 in
+802.11b, g and n each. It checks the channel and the tx power that iw
+reports, 14 dBm on the HCGW and 10 dBm on the LCGW. The AP sets the
+country to `DE`, so that channels 12 and 13 are allowed. The adapter must
+support AP mode, or these tests are skipped.
+
+The container pings the gateway 20 times, every 0.2 s. At most 10% of
+the pings may be lost. The round-trip time must be 5.5 ms or less on
+average, with a standard deviation of 7 ms or less.
 
 Only one test session can use an adapter at a time.
