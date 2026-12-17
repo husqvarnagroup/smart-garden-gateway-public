@@ -15,6 +15,25 @@ BUILD_DIR = REPO_ROOT / "build-qemuarm"
 
 DEPLOY_DIR = BUILD_DIR / "tmp" / "deploy" / "images" / "gardena-sg-qemuarm"
 
+# Base addresses of the PL061 GPIO controllers in the qemuarm device tree.
+GPIO0_BASE = 0x101E4000
+GPIO1_BASE = 0x101E5000
+PL061_DATA_OFFSET = 0x3FC  # Reads all eight pins at once.
+
+# LED name (as in sysfs) to (controller base, pin number).
+QEMU_LED_PINS = {
+    "smartgw:power:blue": (GPIO0_BASE, 1),
+    "smartgw:power:green": (GPIO0_BASE, 2),
+    "smartgw:power:red": (GPIO0_BASE, 3),
+    "smartgw:radio:blue": (GPIO0_BASE, 4),
+    "smartgw:radio:green": (GPIO0_BASE, 5),
+    "smartgw:radio:red": (GPIO0_BASE, 6),
+    "smartgw:internet:blue": (GPIO1_BASE, 0),
+    "smartgw:internet:green": (GPIO1_BASE, 1),
+    "smartgw:internet:red": (GPIO1_BASE, 2),
+    "smartgw:heartbeat": (GPIO1_BASE, 3),
+}
+
 
 @contextmanager
 def qemu_test_environment_setup(target):
@@ -134,6 +153,28 @@ def add_radio_module_serial(driver, radio_module_socket):
         )
 
     driver.on_activate = on_activate_with_radio_module
+
+
+def read_gpio_data(driver, controller_base):
+    """Return the eight pin levels of one PL061 controller as a bit field, read over QMP.
+
+    The 'xp' monitor command dumps guest physical memory. Its reply ends
+    with the value, for example '00000000101e43fc: 0x00000084'.
+    """
+    address = controller_base + PL061_DATA_OFFSET
+    dump = driver.monitor_command(
+        "human-monitor-command", {"command-line": f"xp /1w {address:#x}"}
+    )
+    return int(dump.rsplit("0x", 1)[1], 16)
+
+
+def read_pin_levels(driver, pins):
+    """Return the level (0 or 1) of each named pin.
+
+    pins maps a name to a (controller base address, pin number) pair.
+    """
+    data = {base: read_gpio_data(driver, base) for base, _ in pins.values()}
+    return {name: (data[base] >> pin) & 1 for name, (base, pin) in pins.items()}
 
 
 def read_parse_json_skipping_text(self):
