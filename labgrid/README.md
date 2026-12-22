@@ -68,3 +68,30 @@ If a run is killed rather than stopped, a `qemu-system-arm` process stays
 behind, because labgrid never reaches `on_deactivate`. Check with
 `pgrep -a qemu-system-arm` and end it before the next run.
 
+## Distributed Setup
+
+The serial adapter may be connected to another host than the one that
+runs the tests. The playbook `ansible/exporter.yml` sets up a labgrid
+coordinator and exporter as systemd services on that host. Set
+`labgrid_serial_path` to the `ID_PATH` of the adapter, then run:
+
+```
+ansible-playbook -i <exporter-host>, -K -e labgrid_serial_path=<id-path> \
+    ansible/exporter.yml
+```
+
+The coordinator only listens on localhost. The client reaches it, and the
+serial port, through SSH. Create a place for the gateway once:
+
+```
+export LG_PROXY=<exporter-host>
+uv run labgrid-client -p gateway create
+uv run labgrid-client -p gateway add-match '<exporter-host>/gateway/*'
+```
+
+Lock the place before running the tests and unlock it afterwards:
+
+```
+uv run labgrid-client -p gateway lock
+uv run labgrid-client -p gateway unlock
+```
