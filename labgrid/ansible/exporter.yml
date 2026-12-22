@@ -1,0 +1,88 @@
+# SPDX-FileCopyrightText: GARDENA GmbH
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Sets up a labgrid coordinator and exporter on the host that the serial
+# adapter of the gateway is connected to. The host has to run Debian 13 with
+# trixie-backports enabled.
+- name: Set up labgrid coordinator and exporter
+  hosts: all
+  become: true
+  vars:
+    # The CH340 has no serial number, so the adapter is matched by its USB
+    # port. See: `udevadm info -q property -n /dev/ttyUSB0`.
+    labgrid_serial_path: "{{ undef(hint='Set labgrid_serial_path to the ID_PATH of the adapter') }}"
+  tasks:
+    - name: Install labgrid
+      ansible.builtin.apt:
+        name:
+          - labgrid-coordinator
+          - labgrid-exporter
+        default_release: trixie-backports
+        update_cache: true
+
+    # The exporter starts its own ser2net instances.
+    - name: Disable system ser2net
+      ansible.builtin.systemd_service:
+        name: ser2net
+        state: stopped
+        enabled: false
+
+    # The coordinator is only reachable from the host itself. Clients
+    # connect through SSH with LG_PROXY. The exporter connects to
+    # 127.0.0.1:20408 by default.
+    - name: Create coordinator drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/labgrid-coordinator.service.d
+        state: directory
+        mode: "0755"
+
+    - name: Listen on localhost only
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/labgrid-coordinator.service.d/listen.conf
+        mode: "0644"
+        content: |
+          [Service]
+          ExecStart=
+          ExecStart=/usr/bin/labgrid-coordinator --listen 127.0.0.1:20408
+      notify: Restart coordinator
+
+    - name: Create exporter configuration directory
+      ansible.builtin.file:
+        path: /etc/labgrid
+        state: directory
+        mode: "0755"
+
+    - name: Configure exporter
+      ansible.builtin.copy:
+        dest: /etc/labgrid/exporter.yaml
+        mode: "0644"
+        content: |
+          gateway:
+            USBSerialPort:
+              match:
+                ID_PATH: {{ labgrid_serial_path }}
+              speed: 115200
+      notify: Restart exporter
+
+    - name: Enable labgrid services
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+        daemon_reload: true
+      loop:
+        - labgrid-coordinator
+        - labgrid-exporter
+
+  handlers:
+    - name: Restart coordinator
+      ansible.builtin.systemd_service:
+        name: labgrid-coordinator
+        state: restarted
+        daemon_reload: true
+
+    - name: Restart exporter
+      ansible.builtin.systemd_service:
+        name: labgrid-exporter
+        state: restarted
